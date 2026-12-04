@@ -1,6 +1,6 @@
 # Gestion des Sources Radioactives
 
-**Version 0.1.46** — affichée en bas de la barre latérale de l'application. En cas
+**Version 0.1.47** — affichée en bas de la barre latérale de l'application. En cas
 de doute sur la version que tu es en train de tester (par exemple si tu as
 plusieurs dossiers de versions différentes sur ta machine), regarde le pied
 de page : le numéro doit correspondre à celui annoncé dans le message de
@@ -219,6 +219,15 @@ aucune quantité renseignée).
 `data/database.sqlite` contient toutes tes données. C'est un fichier unique :
 pour la sauvegarder, il suffit de le copier ailleurs (clé USB, cloud...)
 régulièrement, surtout avant tout essai un peu risqué.
+
+Depuis la V0.1.47 (04/12/2026), des scripts dédiés prennent en charge le
+quotidien, et **restaurer une sauvegarde est désormais possible** (ce qui
+n'était pas le cas avant) : `sauvegarder_base.py` crée une sauvegarde
+horodatée vérifiée (pouvant tourner tous les jours via le Planificateur de
+tâches), et `restaurer_sauvegarde.py` restaure la sauvegarde de ton choix
+avec filet de sécurité automatique. Procédure complète (sauvegarde
+manuelle/quotidienne, restauration, rétention) : voir
+`SAUVEGARDE_RESTORE.md`.
 
 ## 5bis. Mises à jour automatiques (21/07/2026, précisé le 22/07/2026)
 
@@ -482,8 +491,11 @@ correctement comme texte, JJ/MM/AAAA non).
 - Un radionucléide reste rattaché à une seule source (pas de vrai
   catalogue de radioéléments partagé entre plusieurs sources) — voir
   `ANALYSE_CDC_VS_APPLICATION.md` pour le détail.
-- Pas de sauvegarde/restauration automatique de la base (recommandé en
-  attendant : copier régulièrement `data/database.sqlite` ailleurs).
+- (Résolu dans la V0.1.47) La base est maintenant sauvegardée et
+  restaurable : scripts `sauvegarder_base.py` (quotidien, planifiable) et
+  `restaurer_sauvegarde.py` (filet de sécurité, intégrité vérifiée), plus la
+  sauvegarde automatique avant chaque mise à jour — voir
+  `SAUVEGARDE_RESTORE.md`.
 - L'intégration LaraWeb reste un brouillon (pas de récupération réelle des
   données depuis le site du LNHB).
 - Un emprunt ne gère qu'un aller-retour simple entre le lieu habituel d'une

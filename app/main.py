@@ -46,7 +46,7 @@ from app.routes import (
 app = FastAPI(
     title="Gestion des Sources Radioactives",
     description="API pour la gestion des sources radioactives et des radionucléides.",
-    version="0.1.0",
+    version=APP_VERSION,
     docs_url="/api/docs",
     redoc_url="/api/redoc",
 )
