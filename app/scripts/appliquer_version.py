@@ -65,6 +65,20 @@ IGNORES = shutil.ignore_patterns(
     # verrouillé côté cible sur le partage réseau : Errno 13 et shutil.Error
     # en fin de copie). Jamais utiles côté cible, jamais à copier.
     "Thumbs.db", "desktop.ini",
+    # 04/12/2026 : fichiers des agents IA (demandé explicitement, à l'image
+    # du .gitignore du repo) : ne doivent pas atterrir dans le dossier de
+    # production -- ce sont des consignes et mémoires d'outils de
+    # développement, pas du code de l'application.
+    "AGENTS.md", "SOUL.md", "IDENTITY.md", "USER.md", "MEMORY.md",
+    "memory", ".openclaw",
+    # 04/12/2026 : dossier de travail de l'utilisateur (données d'inventaire
+    # en cours de préparation) : ne doit pas non plus atterrir en production.
+    "inventaire",
+    # 04/12/2026 : documents de développement (analyses, rapports,
+    # structure) : utiles au travail de développement, inutiles dans le
+    # dossier de production.
+    "ANALYSE_CDC_VS_APPLICATION.md", "RAPPORT_DIAGNOSTIC_ET_CORRECTIONS.md",
+    "structure.txt",
 )
 
 # Noms de fichiers d'aperçu Windows tolérés en échec de copie : si SEULS
@@ -169,6 +183,68 @@ def nettoyer_cache_bytecode(cible: Path) -> None:
     if supprimes:
         print(f"Cache bytecode Python nettoyé ({supprimes} dossier(s) __pycache__ supprimé(s)) -- "
               "élimine le risque qu'un fichier reste exécuté dans son ancienne version malgré la copie.")
+
+
+def synchroniser_git_si_applicable(cible: Path) -> None:
+    """Aligne la référence git du dossier cible sur le dépôt distant,
+    SANS toucher aux fichiers sur disque -- ajouté le 04/12/2026 pour le
+    flux de déploiement réel : la version de travail (sur un autre
+    poste) pousse régulièrement sur le dépôt distant, puis
+    l'utilisateur lance ce script sur le dossier de production. Sans
+    cette synchronisation, le commit qui suit se faisait sur une base
+    dépassée et le push était systématiquement refusé (non-fast-forward)
+    dès que le dépôt distant avait avancé entre-temps -- cas réel du
+    04/12/2026, où une mise à jour ainsi bloquée a failli être jugée
+    échouée alors que la copie des fichiers, elle, avait abouti.
+
+    Méthode : "git fetch" puis "git reset --mixed <upstream>". Le reset
+    --mixed réaligne la branche et l'index sur le dépôt distant mais ne
+    modifie AUCUN fichier sur disque : la copie effectuée par ce script
+    est la seule source de changement des fichiers, et les modifications
+    locales non commitées (ex: une suppression volontaire d'un fichier
+    de données) sont conservées et apparaîtront dans le commit qui suit.
+    Un simple "git pull" aurait été plus intuitif, mais il réécrit les
+    fichiers sur disque et applique les suppressions du dépôt distant
+    sur les fichiers locaux -- dangereux ici : le 04/12/2026, des
+    backups de base de données dé-trackés du dépôt auraient ainsi été
+    effacés du disque de production.
+
+    Jamais bloquant : si la cible n'a pas de dépôt git, pas d'upstream
+    configuré, ou si le fetch échoue (réseau), l'étape est ignorée avec
+    un message -- le commit/push qui suit se comportera comme avant et
+    signalera lui-même au besoin le problème restant."""
+    if not (cible / ".git").exists():
+        return
+    upstream = subprocess.run(
+        ["git", "rev-parse", "--abbrev-ref", "@{upstream}"],
+        cwd=cible, capture_output=True, text=True,
+    )
+    if upstream.returncode != 0:
+        print("Pas d'upstream configuré dans le dépôt cible : synchronisation ignorée.")
+        return
+    nom_upstream = upstream.stdout.strip()
+
+    def _git(cmd):
+        r = subprocess.run(["git"] + cmd, cwd=cible, capture_output=True, text=True)
+        if r.returncode != 0 and _resoudre_dubious_ownership_si_applicable(r.stderr, cible):
+            r = subprocess.run(["git"] + cmd, cwd=cible, capture_output=True, text=True)
+        return r
+
+    fetch = _git(["fetch"])
+    if fetch.returncode != 0:
+        print("Avertissement : 'git fetch' a échoué dans le dossier cible "
+              "(réseau indisponible ?) -- synchronisation ignorée :", file=sys.stderr)
+        print((fetch.stderr or fetch.stdout).strip(), file=sys.stderr)
+        return
+    reset = _git(["reset", "--mixed", nom_upstream])
+    if reset.returncode != 0:
+        print("Avertissement : alignement git sur le dépôt distant impossible "
+              f"({nom_upstream}) -- le commit/push suivant signalera au besoin :", file=sys.stderr)
+        print((reset.stderr or reset.stdout).strip(), file=sys.stderr)
+        return
+    print(f"Référence git alignée sur le dépôt distant ({nom_upstream}) -- les fichiers "
+          "sur disque ne sont pas modifiés par cette étape, et les modifications "
+          "locales non commitées sont conservées.")
 
 
 def commit_git_si_applicable(cible: Path) -> None:
@@ -366,6 +442,7 @@ def main() -> None:
     sauvegarder_bdd(cible)
     copier_vers(cible)
     nettoyer_cache_bytecode(cible)
+    synchroniser_git_si_applicable(cible)
     commit_git_si_applicable(cible)
     forcer_rechargement(cible)
     print("\nTerminé.")

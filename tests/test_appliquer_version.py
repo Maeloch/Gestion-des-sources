@@ -106,6 +106,32 @@ def test_ne_copie_pas_les_artefacts_windows_de_la_source(tmp_path):
     assert not (cible / "desktop.ini").exists()
 
 
+def test_ne_copie_pas_fichiers_agents_ia_ni_inventaire(tmp_path):
+    """04/12/2026, demandé explicitement (à l'image du .gitignore du
+    repo) : les fichiers des agents IA (AGENTS.md, .openclaw, etc.) et
+    le dossier de travail inventaire/ ne doivent jamais être copiés
+    vers la cible -- ce ne sont ni du code de l'application, ni des
+    données de production."""
+    source = _preparer_source(tmp_path)
+    for nom in ["AGENTS.md", "SOUL.md", "MEMORY.md", "structure.txt"]:
+        (source / nom).write_text("fictif")
+    (source / ".openclaw" / "tmp").mkdir(parents=True)
+    (source / ".openclaw" / "tmp" / "x.txt").write_text("fictif")
+    (source / "memory").mkdir()
+    (source / "memory" / "2026-12-04.md").write_text("fictif")
+    (source / "inventaire").mkdir()
+    (source / "inventaire" / "sources.xlsx").write_bytes(b"xlsx factice")
+    cible = _preparer_cible(tmp_path, avec_git=False)
+
+    resultat = _lancer_script(source, cible)
+    assert resultat.returncode == 0, resultat.stderr
+    for nom in ["AGENTS.md", "SOUL.md", "MEMORY.md", "structure.txt"]:
+        assert not (cible / nom).exists(), nom
+    assert not (cible / ".openclaw").exists()
+    assert not (cible / "memory").exists()
+    assert not (cible / "inventaire").exists()
+
+
 def test_echec_sur_jeu_d_artefacts_windows_seul_tolere(tmp_path, capsys):
     """Si les SEULS fichiers en échec de copie sont des artefacts
     Windows verrouillés, la mise à jour ne doit PAS être interrompue
@@ -236,11 +262,13 @@ def test_ignore_gracieusement_l_absence_de_remote(tmp_path):
     assert "Aucun dépôt distant configuré" in resultat.stdout
 
 
-def test_echec_du_push_ne_fait_pas_echouer_le_script(tmp_path):
-    """Un push refusé (dépôt distant qui a avancé ailleurs, ex: mise à
-    jour faite depuis un autre poste entre-temps) ne doit jamais faire
-    échouer toute la mise à jour : le commit local, lui, a déjà réussi et
-    doit être conservé."""
+def test_un_distant_avance_entre_temps_nest_plus_un_blocage_pour_le_push(tmp_path):
+    """04/12/2026, adaptation au flux réel de déploiement : la version
+    de travail pousse sur le dépôt distant, puis l'utilisateur lance ce
+    script sur le dossier de production -- le script doit se
+    synchroniser sur le distant (sans toucher aux fichiers locaux) et
+    pousser SANS refus, là où avant le push était systématiquement
+    rejeté (non-fast-forward) dans exactement ce scénario."""
     remote = _preparer_remote_bare(tmp_path)
     source = _preparer_source(tmp_path)
     cible = _preparer_cible(tmp_path, avec_git=True)
@@ -260,16 +288,70 @@ def test_echec_du_push_ne_fait_pas_echouer_le_script(tmp_path):
 
     resultat = _lancer_script(source, cible)
 
-    assert resultat.returncode == 0  # ne plante jamais
-    assert "ATTENTION : échec du push" in resultat.stderr
-    # Le commit local a bien eu lieu malgré l'échec du push.
-    # encoding="utf-8" explicite : git sort le message du commit en
-    # UTF-8 ; sans cela, sur une console fr (cp1252), le décodage avec
-    # l'encodage de la locale corrompt le "à" de "Mise à jour vers"
-    # (bytes c3 a0 lus comme Ã + espace insécable) et l'assertion
-    # ci-dessous échouerait.
-    log_local = subprocess.run(["git", "log", "--oneline"], cwd=cible, capture_output=True, text=True, encoding="utf-8")
-    assert "Mise à jour vers" in log_local.stdout
+    assert resultat.returncode == 0, resultat.stderr
+    assert "Poussé vers le dépôt distant avec succès" in resultat.stdout
+    # Le distant contient maintenant : le commit initial, la modif
+    # concurrente, puis le commit de la mise à jour (fast-forward).
+    log_distant = subprocess.run(
+        ["git", "log", "--oneline", "main"], cwd=remote, capture_output=True, text=True,
+    )
+    assert log_distant.stdout.count("\n") == 3
+    # La version déployée a bien la priorité sur la modif concurrente.
+    contenu_final = subprocess.run(
+        ["git", "show", "main:app/main.py"], cwd=remote, capture_output=True, text=True,
+    ).stdout
+    assert contenu_final == "# nouveau contenu"
+
+
+def test_fetch_impossible_ne_bloque_pas_la_mise_a_jour(tmp_path):
+    """Si le dépôt distant est injoignable (réseau coupé, partage HS),
+    la mise à jour des fichiers doit SE faire : l'étape git signale le
+    problème (fetch, puis push) mais n'interrompt rien -- le commit
+    local reste la garantie principale."""
+    remote = _preparer_remote_bare(tmp_path)
+    source = _preparer_source(tmp_path)
+    cible = _preparer_cible(tmp_path, avec_git=True)
+    subprocess.run(["git", "remote", "add", "origin", str(remote)], cwd=cible, check=True)
+    subprocess.run(["git", "push", "-q", "-u", "origin", "main"], cwd=cible, check=True)
+    # Le distant devient injoignable (simule un réseau coupé).
+    subprocess.run(
+        ["git", "remote", "set-url", "origin", str(tmp_path / "injoignable.git")],
+        cwd=cible, check=True,
+    )
+
+    resultat = _lancer_script(source, cible)
+
+    assert resultat.returncode == 0, resultat.stderr
+    assert "Avertissement" in (resultat.stdout + resultat.stderr)  # fetch signalé
+    # La copie, elle, a bien eu lieu malgré le réseau HS.
+    assert (cible / "app" / "main.py").read_text() == "# nouveau contenu"
+
+
+def test_echec_du_push_signale_sans_interrompre(tmp_path, capsys):
+    """Niveau unit (le push est simulé en échec) : même quand le push
+    échoue pour une raison que la synchronisation ne peut pas corriger
+    (rejet par le distant, permissions...), le script ne doit pas
+    planter -- le commit local est la garantie, et l'utilisateur est
+    orienté vers la commande à relancer."""
+    module = _charger_module_depuis(_preparer_source(tmp_path))
+    import unittest.mock
+
+    def faux_run(cmd, *args, **kwargs):
+        m = unittest.mock.Mock()
+        if cmd[1] == "remote":
+            m.returncode = 0
+            m.stdout = "origin\n"
+            m.stderr = ""
+        else:  # git push
+            m.returncode = 1
+            m.stdout = ""
+            m.stderr = " ! [rejected] main -> main (non-fast-forward)"
+        return m
+
+    with unittest.mock.patch("subprocess.run", side_effect=faux_run):
+        module.pousser_si_applicable(tmp_path)  # ne doit lever aucune exception
+
+    assert "ATTENTION : échec du push" in capsys.readouterr().err
 
 
 def test_avertit_sur_windows_du_risque_de_cascade_de_rechargement(tmp_path):
