@@ -34,6 +34,11 @@ class AuditLogDB(Base):
     valeur_avant = Column(String(255), nullable=True)
     valeur_apres = Column(String(255), nullable=True)
     timestamp = Column(DateTime, default=datetime.utcnow, nullable=False)
+    # Ajouté le 04/12/2026 (CDC §8) : adresse IP de l'opérateur au moment
+    # de l'action (posée par le middleware, voir app/security/client_ip.py).
+    # Nullable : les lignes antérieures au suivi n'en ont pas, et les
+    # actions hors requête HTTP (scripts) non plus.
+    ip_address = Column(String(64), nullable=True)
     utilisateur_lie = relationship("UserDB")
 
 # Modèles Pydantic
@@ -45,6 +50,10 @@ class AuditLogBase(BaseModel):
     champ_modifie: Optional[str] = None
     valeur_avant: Optional[str] = None
     valeur_apres: Optional[str] = None
+    # Ajouté le 04/12/2026 : posé automatiquement par le répertoire
+    # (AuditRepository.create) à partir du contexte de la requête en cours --
+    # aucun point d'appel n'a à le renseigner.
+    ip_address: Optional[str] = None
 
 class AuditLogCreate(AuditLogBase):
     pass

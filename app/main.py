@@ -1,5 +1,6 @@
 """Point d'entrée de l'application FastAPI."""
-from fastapi import FastAPI, Request, HTTPException, Depends
+from fastapi import FastAPI, Request, HTTPException, Depends, Query
+from typing import Optional
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -20,6 +21,7 @@ from app.scripts.migrate_add_source_fields import (
 )
 from app.scripts.migrate_add_locations_movements import migrate as _migrate_locations_movements
 from app.scripts.migrate_add_utilisateur_id import migrate as _migrate_utilisateur_id
+from app.scripts.migrate_add_audit_ip import migrate as _migrate_audit_ip
 from app.version import APP_VERSION
 _migrate_add_role()
 _migrate_add_source_fields()
@@ -28,6 +30,7 @@ _migrate_radionuclides()
 _migrate_volume_recipient()
 _migrate_locations_movements()
 _migrate_utilisateur_id()
+_migrate_audit_ip()
 
 from app.routes import (
     sources_router,
@@ -59,6 +62,25 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# 04/12/2026 (CDC §8) : adresse IP de l'opérateur dans le journal d'audit.
+# L'IP est posée en variable de contexte (contextvar, propre à la requête
+# en cours) par ce middleware et lue au seul endroit central où les
+# entrées d'audit sont créées (AuditRepository.create) -- voir
+# app/security/client_ip.py. Si un proxy passe devant (envisagé plus tard),
+# c'est X-Forwarded-For qui fait foi ; sinon c'est l'adresse de la
+# connexion directe. Hors requête HTTP (scripts, tests), l'IP reste None.
+@app.middleware("http")
+async def _mousette_adresse_ip(request: Request, call_next):
+    from app.security.client_ip import set_client_ip
+    ip = None
+    transfert = request.headers.get("x-forwarded-for")
+    if transfert:
+        ip = transfert.split(",")[0].strip() or None
+    elif request.client is not None:
+        ip = request.client.host
+    set_client_ip(ip)
+    return await call_next(request)
 
 # Monter les fichiers statiques
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
@@ -535,10 +557,23 @@ async def export_spectre_consommation(
     )
 
 @app.get("/audit", response_class=HTMLResponse)
-async def list_audit_logs(request: Request, db: Session = Depends(get_db), current_user=Depends(require_audit_access)):
+async def page_audit(
+    request: Request,
+    debut: Optional[str] = Query(default=None, description="Premier jour inclus (AAAA-MM-JJ)"),
+    fin: Optional[str] = Query(default=None, description="Dernier jour inclus (AAAA-MM-JJ)"),
+    limit: int = Query(default=1000, ge=1, le=5000),
+    db: Session = Depends(get_db),
+    current_user=Depends(require_audit_access),
+):
     from app.repositories.audit import AuditRepository
+    from app.routes.audit import parser_plage_dates
+    # 04/12/2026 (CDC §8) : le filtrage par dates est passé côté serveur
+    # (les 100 premières lignes ne suffisaient pas : une semaine
+    # d'activité dépassait vite la limite chargée, et les dates antérieures
+    # restaient introuvables). Le parseur est partagé avec l'API /audit/.
+    debut_d, fin_d = parser_plage_dates(debut, fin)
     repo = AuditRepository(db)
-    logs = repo.get_all(limit=100)
+    logs = repo.get_all(limit=limit, debut=debut_d, fin=fin_d)
     tables_distinctes = sorted({log.table_modifiee for log in logs})
     return templates.TemplateResponse(
         request=request,
@@ -548,6 +583,9 @@ async def list_audit_logs(request: Request, db: Session = Depends(get_db), curre
             "logs": logs,
             "tables_distinctes": tables_distinctes,
             "current_user": current_user,
+            "debut": debut or "",
+            "fin": fin or "",
+            "limit": limit,
         },
     )
 

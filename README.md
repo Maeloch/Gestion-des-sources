@@ -1,6 +1,6 @@
 # Gestion des Sources Radioactives
 
-**Version 0.1.47** — affichée en bas de la barre latérale de l'application. En cas
+**Version 0.1.48** - affichée en bas de la barre latérale de l'application. En cas
 de doute sur la version que tu es en train de tester (par exemple si tu as
 plusieurs dossiers de versions différentes sur ta machine), regarde le pied
 de page : le numéro doit correspondre à celui annoncé dans le message de
@@ -678,6 +678,16 @@ le texte tapé à toutes les colonnes visibles de chaque ligne (nom de
 radionucléide, source, lieu, commentaire, utilisateur...), sans liste de
 colonnes à choisir. Sur Audit, elle se combine avec les filtres déjà en
 place (cases à cocher, dates).
+
+**Adresse IP et plage de dates dans l'audit** (V0.1.48, 04/12/2026, d'après
+le CDC §8) : chaque entrée du journal d'audit enregistre désormais l'adresse
+IP de l'opérateur au moment de l'action (colonne IP ; les lignes antérieures
+au suivi n'en ont pas, et une éventuelle valeur X-Forwarded-For fait foi si
+un proxy passe devant le serveur). Le filtrage par dates est passé **côté
+serveur** (champs « Depuis / Jusqu'au » en haut de page, dates incluses aux
+deux bornes) au lieu du filtrage client sur les 100 premières lignes, qui
+rendait l'histoire antérieure inaccessible ; la page charge jusqu'à 1000
+entrées (API : `/audit/?debut=AAAA-MM-JJ&fin=AAAA-MM-JJ&limit=N`).
 
 **Liens croisés entre pages** (28/07/2026) : partout où un identifiant de
 source, un nom de radionucléide ou un lieu apparaît sur une page qui
