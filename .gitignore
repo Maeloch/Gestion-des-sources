@@ -8,9 +8,10 @@ __pycache__/
 .env
 .env.local
 
-# Base de données locale
+# Base de données locale, secret
 data/*.sqlite
 data/*.db
+inventaire/*
 
 # Build
 *.egg-info/
@@ -29,3 +30,14 @@ dist/
 # Fichiers temporaires
 *.tmp
 *.temp
+
+# Agents IA
+AGENTS.md
+SOUL.md
+IDENTITY.md
+USER.md
+MEMORY.md
+memory/
+.openclaw/
+
+
