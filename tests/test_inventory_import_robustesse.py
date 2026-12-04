@@ -554,3 +554,87 @@ def test_reimport_avec_option_met_a_jour_activite_radionuclide_existant(admin_cl
 
     radionuclides_page = admin_client.get("/radionuclides").text
     assert "#NAME?" not in radionuclides_page  # jamais stockée ni affichée telle quelle
+
+
+# --- Import web du format consommations historiques -- 04/12/2026 --------
+
+
+def test_import_web_consommations_detectee_creees_et_journalisee(admin_client, db_session, default_location):
+    """Le fichier de consommations historiques (feuille gaz) doit être
+    détecté comme tel par la route, routé vers l'import dédié, ses
+    consommations créées en base, et l'import tracé dans l'audit --
+    tout comme l'import d'inventaire."""
+    admin_client.post("/sources/", json={
+        "id": "SRC-WEB-GAZ", "type": "non-scellée", "etat_physique": "gaz",
+        "etat_utilisation": "en utilisation", "date_arrivee": "2018-01-01",
+        "emplacement_habituel_id": default_location, "quantite_initiale": 100, "unite_quantite": "kPa",
+    })
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Consommations historiques - gaz"
+    ws.append(["ID Source", "Radionucléide", "Date", "Pression avant (hPa)",
+               "Pression après (hPa)", "Volume gaz (L)", "Commentaire", "Utilisateur"])
+    ws.append(["SRC-WEB-GAZ", "Kr/3H", "29/10/2019", None, 100, 500, "Initial (FGEG-D820.530)", ""])
+    ws.append(["SRC-WEB-GAZ", "Kr/3H", "01/11/2019", 100, 80, None, "Kr/3H pour Premium A", ""])
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+
+    resp = admin_client.post(
+        "/import/inventaire",
+        files={"file": ("consommations.xlsx", buf, "application/octet-stream")},
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["type"] == "consommations"
+    assert data["consommations_creees"] == 2
+    assert data["feuilles_traitees"] == ["Consommations historiques - gaz"]
+    assert data["lignes_ignorees"] == []
+    assert data["doublons_potentiels"] == []
+    assert data["utilisateurs_historiques_crees"] == []
+
+    from app.models.consumption import ConsumptionDB
+    conso = db_session.query(ConsumptionDB).filter(ConsumptionDB.source_id == "SRC-WEB-GAZ").all()
+    assert len(conso) == 2
+    init = min(conso, key=lambda c: c.timestamp)
+    assert init.masse_avant == 100 and init.masse_apres == 100
+    assert init.quantite_utilisee == 0
+    assert "Volume gaz : 500 L" in init.commentaire
+    prelev = max(conso, key=lambda c: c.timestamp)
+    assert prelev.masse_avant == 100 and prelev.masse_apres == 80
+    assert prelev.quantite_utilisee == 20
+
+    logs = admin_client.get("/audit/").json()
+    imports = [l for l in logs if l["action"] == "IMPORT" and l["table_modifiee"] == "consumptions"]
+    assert len(imports) == 1
+    assert imports[0]["utilisateur"] == "admintest"
+    assert "consommations.xlsx" in imports[0]["valeur_apres"]
+    assert "2 consommation(s)" in imports[0]["valeur_apres"]
+    assert "Consommations historiques - gaz" in imports[0]["valeur_apres"]
+
+
+def test_import_web_inventaire_pas_detecte_comme_consommations(admin_client, default_location):
+    """Détection non ambiguë : un fichier au format inventaire (export de
+    l'application, feuilles « Sources » + « Radionucléides ») passe
+    toujours par le flux sources -- le format radionucléides contient
+    bien une colonne « ID Source », mais pas « Date » ni colonne de
+    quantité, donc il ne doit pas être pris pour du consommations."""
+    admin_client.post("/sources/", json={
+        "id": "SRC-NON-AMBIGU", "type": "scellée", "etat_physique": "solide",
+        "etat_utilisation": "en utilisation", "date_arrivee": "2020-01-01",
+        "emplacement_habituel_id": default_location,
+    })
+    export_resp = admin_client.get("/export/sources.xlsx")
+    assert export_resp.status_code == 200
+
+    resp = admin_client.post(
+        "/import/inventaire",
+        files={"file": ("export.xlsx", export_resp.content, "application/octet-stream")},
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert "type" not in data  # flux inventaire, pas consommations
+    assert data["sources_creees"] == 0
+    assert len(data["sources_ignorees_deja_presentes"]) == 1
+    assert len(data["sources_ignorees_erreur"]) == 0

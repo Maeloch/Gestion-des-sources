@@ -54,8 +54,12 @@ async def upload_inventaire(
     db: Session = Depends(get_db),
     current_user: dict = Depends(get_current_admin),
 ):
-    """Importe les sources depuis le fichier d'inventaire Excel historique.
-    Réservé aux administrateurs (opération de masse).
+    """Importe les sources depuis le fichier d'inventaire Excel historique,
+    ou les consommations historiques depuis un fichier au format
+    « Consommations historiques » (détection automatique, 04/12/2026 :
+    si au moins une feuille du classeur porte les en-têtes consommations,
+    le fichier est routé vers l'import de consommations). Réservé aux
+    administrateurs (opération de masse).
 
     `mettre_a_jour_existantes` (case à cocher côté formulaire, décochée
     par défaut) : permet de corriger un fichier déjà exporté par
@@ -66,6 +70,11 @@ async def upload_inventaire(
         raise HTTPException(status_code=400, detail="Le fichier doit être au format .xlsx")
 
     from app.services.inventory_import import importer_fichier
+    from app.services.import_consommations_historiques import (
+        est_fichier_consommations, importer_consommations_historiques,
+    )
+    from app.models.audit import AuditLogCreate
+    from app.repositories.audit import AuditRepository
 
     with tempfile.NamedTemporaryFile(delete=False, suffix=".xlsx") as tmp:
         content = await file.read()
@@ -73,6 +82,36 @@ async def upload_inventaire(
         tmp_path = tmp.name
 
     try:
+        if est_fichier_consommations(tmp_path):
+            # Fichier de consommations historiques (pas de l'inventaire) :
+            # import dédié, tracé dans l'audit comme tout import de masse.
+            rapport = importer_consommations_historiques(
+                tmp_path, db, utilisateur_par_defaut=current_user.username,
+            )
+            AuditRepository(db).create(AuditLogCreate(
+                utilisateur=current_user.username,
+                action="IMPORT",
+                table_modifiee="consumptions",
+                champ_modifie="import_fichier",
+                valeur_apres=(
+                    f"{file.filename} : {rapport['consommations_creees']} consommation(s) créée(s), "
+                    f"{len(rapport['lignes_ignorees'])} ligne(s) ignorée(s), "
+                    f"{len(rapport['doublons_potentiels'])} doublon(s) potentiel(s) "
+                    f"(feuilles : {', '.join(rapport['feuilles_traitees']) or 'aucune'})"
+                ),
+            ))
+            return {
+                "type": "consommations",
+                "feuilles_traitees": rapport["feuilles_traitees"],
+                "consommations_creees": rapport["consommations_creees"],
+                "lignes_ignorees": rapport["lignes_ignorees"],
+                "doublons_potentiels": [
+                    {"feuille": d["feuille"], "ligne": d["ligne"],
+                     "source_id": d["source_id"], "date": str(d["date"])}
+                    for d in rapport["doublons_potentiels"]
+                ],
+                "utilisateurs_historiques_crees": rapport["utilisateurs_historiques_crees"],
+            }
         rapport = importer_fichier(
             tmp_path, db=db, utilisateur=current_user.username,
             nom_fichier_original=file.filename, mettre_a_jour_existantes=mettre_a_jour_existantes,

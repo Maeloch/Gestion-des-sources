@@ -7,7 +7,7 @@
     {% if current_user.role.value == "admin" %}
     <div class="card">
         <h2>Import</h2>
-        <p class="page-lead mt-0">Reconnaît deux formats : le fichier d'inventaire Excel historique (feuilles "Sources scellées", "Sources non scellées", "Sources consommables") ou un fichier déjà exporté par cette application (feuille "Sources"). Par défaut, une source déjà présente (même identifiant) est ignorée, pas écrasée : l'import peut être relancé sans risque. Beaucoup de colonnes du fichier n'ont pas d'équivalent direct dans l'application ; elles sont regroupées dans le champ "Commentaire" de chaque source pour ne rien perdre. Chaque import est tracé dans l'audit.</p>
+        <p class="page-lead mt-0">Reconnaît trois formats : le fichier d'inventaire Excel historique (feuilles "Sources scellées", "Sources non scellées", "Sources consommables"), un fichier déjà exporté par cette application (feuille "Sources"), ou un fichier de consommations historiques (feuille "Consommations historiques", colonnes masse OU pression -- importé en consommations). Par défaut, une source déjà présente (même identifiant) est ignorée, pas écrasée : l'import peut être relancé sans risque. Beaucoup de colonnes du fichier n'ont pas d'équivalent direct dans l'application ; elles sont regroupées dans le champ "Commentaire" de chaque source pour ne rien perdre. Chaque import est tracé dans l'audit.</p>
 
         <form id="importForm">
             <label for="fichier">Fichier .xlsx :</label>
@@ -87,6 +87,38 @@
             }
 
             const r = await response.json();
+            if (r.type === "consommations" || r.consomptions_creees !== undefined) {
+                let html = '<h3>Résultat de l\'import (consommations)</h3>';
+                html += `<p>Feuilles traitées : ${(r.feuilles_traitees || []).join(', ') || 'aucune'}</p>`;
+                html += `<p><strong>${r.consomptions_creees}</strong> consommation(s) créée(s).</p>`;
+
+                if (r.lignes_ignorees && r.lignes_ignorees.length) {
+                    html += `<p>${r.lignes_ignorees.length} ligne(s) ignorée(s) :</p><ul>`;
+                    r.lignes_ignorees.forEach(x => {
+                        html += `<li>${x.feuille} ligne ${x.ligne} (${x.source_id}) : ${x.raison}</li>`;
+                    });
+                    html += '</ul>';
+                }
+
+                if (r.doublons_potentiels && r.doublons_potentiels.length) {
+                    html += `<p>${r.doublons_potentiels.length} doublon(s) potentiel(s) (même source, même date qu'une consommation existante) :</p><ul>`;
+                    r.doublons_potentiels.forEach(x => {
+                        html += `<li>${x.feuille} ligne ${x.ligne} (${x.source_id}) : ${x.date}</li>`;
+                    });
+                    html += '</ul>';
+                }
+
+                if (r.utilisateurs_historiques_crees && r.utilisateurs_historiques_crees.length) {
+                    html += `<p>${r.utilisateurs_historiques_crees.length} enregistrement(s) d'utilisateur historique(s) créé(s) (à relire, et éventuellement fusionner avec un compte existant) :</p><ul>`;
+                    r.utilisateurs_historiques_crees.forEach(x => {
+                        html += `<li>${x}</li>`;
+                    });
+                    html += '</ul>';
+                }
+
+                resultDiv.innerHTML = html;
+                return;
+            }
             let html = '<h3>Résultat de l\'import</h3>';
             html += `<p>Feuilles traitées : ${r.feuilles_traitees.join(', ') || 'aucune'}</p>`;
             html += `<p><strong>${r.sources_creees}</strong> source(s) créée(s), <strong>${r.sources_mises_a_jour.length}</strong> mise(s) à jour, <strong>${r.radionuclides_crees}</strong> radionucléide(s) créé(s), <strong>${r.radionuclides_mis_a_jour}</strong> mis à jour, <strong>${r.lieux_crees}</strong> lieu(x) créé(s).</p>`;
