@@ -299,6 +299,18 @@ def verifier_version_en_ligne() -> None:
 
 
 def main() -> None:
+    # Renforcement des flux de sortie : la console Windows fr utilise
+    # l'encodage cp1252, où certains caractères imprimés par le script
+    # (ex: ✓ ou ⚠ dans verifier_version_en_ligne()) ne sont pas
+    # encodables -- sans ce bloc, le premier print contenant un tel
+    # caractère lèverait UnicodeEncodeError et ferait échouer tout le
+    # script (returncode 1). Avec errors="replace", ces caractères sont
+    # simplement remplacés à l'affichage (par "?") au lieu de planter.
+    for _s in (sys.stdout, sys.stderr):
+        try:
+            _s.reconfigure(errors="replace")
+        except (AttributeError, ValueError, OSError):
+            pass
     if len(sys.argv) != 2:
         print("Usage : python -m app.scripts.appliquer_version /chemin/vers/mon/dossier/stable", file=sys.stderr)
         sys.exit(1)

@@ -205,7 +205,12 @@ def test_echec_du_push_ne_fait_pas_echouer_le_script(tmp_path):
     assert resultat.returncode == 0  # ne plante jamais
     assert "ATTENTION : échec du push" in resultat.stderr
     # Le commit local a bien eu lieu malgré l'échec du push.
-    log_local = subprocess.run(["git", "log", "--oneline"], cwd=cible, capture_output=True, text=True)
+    # encoding="utf-8" explicite : git sort le message du commit en
+    # UTF-8 ; sans cela, sur une console fr (cp1252), le décodage avec
+    # l'encodage de la locale corrompt le "à" de "Mise à jour vers"
+    # (bytes c3 a0 lus comme Ã + espace insécable) et l'assertion
+    # ci-dessous échouerait.
+    log_local = subprocess.run(["git", "log", "--oneline"], cwd=cible, capture_output=True, text=True, encoding="utf-8")
     assert "Mise à jour vers" in log_local.stdout
 
 
@@ -456,6 +461,8 @@ def test_reproduction_reelle_dubious_ownership_et_correctif(tmp_path):
     ne permet pas de changer le propriétaire d'un fichier (nécessite les
     privilèges root sur la plupart des systèmes)."""
     import os
+    if os.name != "posix":
+        pytest.skip("test POSIX uniquement (nécessite pwd et os.geteuid)")
     import pwd
     if os.geteuid() != 0:
         pytest.skip("nécessite les privilèges root pour changer le propriétaire d'un fichier")
