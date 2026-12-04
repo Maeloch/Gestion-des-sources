@@ -60,7 +60,18 @@ SOURCE = Path(__file__).resolve().parent.parent.parent
 IGNORES = shutil.ignore_patterns(
     "data", ".env", ".git", "venv", "venv_test", ".venv",
     "__pycache__", ".pytest_cache", "*.egg-info",
+    # 04/12/2026 : artefacts d'Explorateur Windows -- cas réel de plantage
+    # en production (un Thumbs.db, versionné par erreur dans le repo, était
+    # verrouillé côté cible sur le partage réseau : Errno 13 et shutil.Error
+    # en fin de copie). Jamais utiles côté cible, jamais à copier.
+    "Thumbs.db", "desktop.ini",
 )
+
+# Noms de fichiers d'aperçu Windows tolérés en échec de copie : si SEULS
+# ceux-là échouent (verrouillés par l'Explorateur ou par le partage
+# réseau), la mise à jour continue avec un avertissement -- voir
+# copier_vers(). Tout autre fichier en échec interrompt la mise à jour.
+ARTIFACTS_WINDOWS = ("Thumbs.db", "desktop.ini")
 
 
 def verifier_cible(cible: Path) -> None:
@@ -93,7 +104,41 @@ def sauvegarder_bdd(cible: Path) -> None:
 
 
 def copier_vers(cible: Path) -> None:
-    shutil.copytree(SOURCE, cible, ignore=IGNORES, dirs_exist_ok=True)
+    """Copie l'arborescence source vers la cible, en excluant les
+    dossiers/fichiers ignorés (voir IGNORES).
+
+    04/12/2026 -- tolérance aux fichiers Windows verrouillés, après un
+    cas réel en production (cible sur lecteur réseau) : shutil.copytree
+    copie d'abord tout ce qui peut l'être, puis lève shutil.Error en fin
+    de copie avec la liste des fichiers en échec (Errno 13, permission
+    refusée ou fichier verrouillé). Un Thumbs.db non copiable ne doit pas
+    faire échouer la mise à jour -- ce sont des fichiers d'aperçu
+    d'Explorateur, pas du code : avertissement lisible et poursuite. En
+    revanche, si un vrai fichier (un .py, un .html, un .css, etc.) n'a
+    pas pu être copié, la copie est INCOMPLÈTE : continuer reviendrait à
+    laisser tourner silencieusement un mélange d'ancienne et de nouvelle
+    version -- la mise à jour est donc INTERROMPUE avec un message
+    explicite. (Messages en texte simple : pas de caractère exotique qui
+    casserait une console cp1252 -- déjà corrigé le 04/12/2026.)"""
+    try:
+        shutil.copytree(SOURCE, cible, ignore=IGNORES, dirs_exist_ok=True)
+    except shutil.Error as erreur:
+        paires = erreur.args[0] if erreur.args else []
+        noms_echec = {Path(chemin_source).name for chemin_source, _, _ in paires}
+        if noms_echec <= set(ARTIFACTS_WINDOWS):
+            print("Avertissement : certains fichiers d'aperçu Windows verrouillés n'ont "
+                  "pas pu être copiés (sans importance pour l'application, la mise à jour continue) :")
+            for chemin_source, chemin_cible, raison in paires:
+                print(f"  - {chemin_source} : {raison}")
+        else:
+            print("Erreur : la copie est INCOMPLÈTE, les fichiers suivants n'ont pas pu être "
+                  "copiés (permission refusée ou fichier verrouillé) :", file=sys.stderr)
+            for chemin_source, chemin_cible, raison in paires:
+                print(f"  - {chemin_source} : {raison}", file=sys.stderr)
+            print("La mise à jour est INTERROMPUE : vérifiez que l'Explorateur ne tient pas "
+                  "ces fichiers ouverts (ou que le partage réseau n'est pas verrouillé), puis relancez.",
+                  file=sys.stderr)
+            sys.exit(1)
     print(f"Fichiers copiés vers {cible} (data/, .env et .git non touchés).")
 
 

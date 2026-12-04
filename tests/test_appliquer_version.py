@@ -88,6 +88,64 @@ def test_ne_supprime_pas_un_fichier_absent_de_la_nouvelle_version(tmp_path):
     assert (cible / "app" / "fichier_disparu_dans_la_nouvelle_version.py").exists()
 
 
+def test_ne_copie_pas_les_artefacts_windows_de_la_source(tmp_path):
+    """04/12/2026, cas réel de plantage en production : un Thumbs.db
+    versionné par erreur dans le repo, verrouillé côté cible sur le
+    partage réseau, a fait lever shutil.Error (Errno 13) en fin de
+    copie. Les artefacts d'Explorateur Windows (Thumbs.db, desktop.ini)
+    ne doivent JAMAIS être copiés vers la cible -- ils y sont inutiles,
+    et c'est précisément leur copie qui provoquait le plantage."""
+    source = _preparer_source(tmp_path)
+    (source / "app" / "Thumbs.db").write_bytes(b"factice")
+    (source / "desktop.ini").write_text("[.ShellClassInfo]")
+    cible = _preparer_cible(tmp_path, avec_git=False)
+
+    resultat = _lancer_script(source, cible)
+    assert resultat.returncode == 0, resultat.stderr
+    assert not (cible / "app" / "Thumbs.db").exists()
+    assert not (cible / "desktop.ini").exists()
+
+
+def test_echec_sur_jeu_d_artefacts_windows_seul_tolere(tmp_path, capsys):
+    """Si les SEULS fichiers en échec de copie sont des artefacts
+    Windows verrouillés, la mise à jour ne doit PAS être interrompue
+    (ce ne sont pas des fichiers de code) : avertissement lisible et
+    poursuite normale."""
+    module = _charger_module_depuis(_preparer_source(tmp_path))
+    cible = tmp_path / "cible_verrouillee"
+    (cible / "app").mkdir(parents=True)
+    erreur = _shutil.Error([
+        (str(_VRAI_SCRIPT.parent / "Thumbs.db"), str(cible / "Thumbs.db"),
+         "[Errno 13] Permission denied"),
+    ])
+    import unittest.mock
+    with unittest.mock.patch("shutil.copytree", side_effect=erreur):
+        module.copier_vers(cible)  # ne doit lever aucune exception
+
+    assert "Avertissement" in capsys.readouterr().out
+
+
+def test_echec_sur_fichier_de_code_interrompt_la_mise_a_jour(tmp_path, capsys):
+    """Symétrique du test précédent : si un VRAI fichier (un .py) n'a
+    pas pu être copié, la copie est incomplète -- la mise à jour doit
+    être INTERROMPUE (code de sortie 1), pas poursuivie sur un mélange
+    d'ancienne et de nouvelle version tournant silencieusement."""
+    module = _charger_module_depuis(_preparer_source(tmp_path))
+    cible = tmp_path / "cible_code_verrouillee"
+    (cible / "app").mkdir(parents=True)
+    erreur = _shutil.Error([
+        (str(_VRAI_SCRIPT.parent / "main.py"), str(cible / "app" / "main.py"),
+         "[Errno 13] Permission denied"),
+    ])
+    import unittest.mock
+    with unittest.mock.patch("shutil.copytree", side_effect=erreur):
+        with pytest.raises(SystemExit) as information:
+            module.copier_vers(cible)
+
+    assert information.value.code == 1
+    assert "INCOMPLÈTE" in capsys.readouterr().err
+
+
 def test_cree_un_commit_git_si_le_depot_existe(tmp_path):
     source = _preparer_source(tmp_path)
     cible = _preparer_cible(tmp_path, avec_git=True)
