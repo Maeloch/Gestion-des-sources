@@ -1,6 +1,6 @@
 # Gestion des Sources Radioactives
 
-**Version 0.1.48** - affichée en bas de la barre latérale de l'application. En cas
+**Version 0.1.49** - affichée en bas de la barre latérale de l'application. En cas
 de doute sur la version que tu es en train de tester (par exemple si tu as
 plusieurs dossiers de versions différentes sur ta machine), regarde le pied
 de page : le numéro doit correspondre à celui annoncé dans le message de
@@ -468,6 +468,48 @@ son propre message d'erreur (`git config --global --add safe.directory
 ton côté la prochaine fois que ça se présente : le script s'en charge et
 journalise ce qu'il a fait.
 
+## 5quater. Base de données sur part réseau (SMB) : constat et intégrité (04/12/2026)
+
+**Le constat** : en configuration de production, l'application tourne depuis
+un dossier sur part réseau (`M:\SCA-SUIVI PHYSIQUE\...`) et sa base SQLite
+vit directement sur cette part. SQLite est conçu pour des systèmes de
+fichiers LOCAUX : sur SMB, les coupures de réseau, les latences et les
+accès simultanés (antivirus, copie manuelle, double ouverture) augmentent
+le risque d'endommagement du fichier, et une base corrompue ne se répare
+généralement pas toute seule. C'est un risque connu, documenté ici et
+surveillé -- pas éliminé.
+
+**Ce qui atténue déjà le risque** :
+- un seul serveur tourne l'application (un seul processus d'écriture à la
+  fois, la règle d'or de SQLite) ;
+- sauvegardes + restauration avec vérification d'intégrité (V0.1.47, voir
+  `SAUVEGARDE_RESTORE.md`) : même en cas de corruption, l'historique est
+  récupérable ;
+- le script de vérification d'intégrité ci-dessous.
+
+**Le script** `app/scripts/verifier_integrite_base.py` (V0.1.49) :
+
+    python app/scripts/verifier_integrite_base.py            # vérification complète (recommandée au moins 1 fois/jour)
+    python app/scripts/verifier_integrite_base.py --rapide   # quick_check (plus vite, couverture moindre)
+    python app/scripts/verifier_integrite_base.py --fichier data\backups\<backup>.sqlite   # vérifier un backup
+
+Il ouvre la base strictement en lecture seule (sûre même pendant que le
+serveur tourne), affiche taille, nombre de tables et résultat de
+`PRAGMA integrity_check`, et signale un fichier journal abandonné à côté
+de la base (normal si le serveur tourne, sinon indice de session
+interrompue en plein écriture). Codes de sortie : 0 saine, 1 corrompue,
+2 fichier manquant -- planifiable comme les sauvegardes (Planificateur de
+tâches, même mécanisme que décrit dans `SAUVEGARDE_RESTORE.md`).
+
+**En cas de résultat anormal** : ne pas paniquer, mais restaurer sans
+tarder la sauvegarde la plus récente jugée saine (procédure dans
+`SAUVEGARDE_RESTORE.md`) et investiguer (coupure réseau, antivirus,
+double ouverture du fichier).
+
+**À terme** (décision à prendre, non implémenté ici) : la configuration la
+plus sûre serait de placer la base sur le disque local du serveur et ne
+garder sur la part réseau que les sauvegardes.
+
 ## 5ter. Dates affichées en français (30/07/2026)
 
 Toutes les dates affichées en lecture seule (tableaux, fiche source,
@@ -498,6 +540,10 @@ correctement comme texte, JJ/MM/AAAA non).
   `SAUVEGARDE_RESTORE.md`.
 - L'intégration LaraWeb reste un brouillon (pas de récupération réelle des
   données depuis le site du LNHB).
+- La base de données vit sur part réseau (SMB) en configuration de
+  production : SQLite n'est pas conçu pour ça, le risque est documenté et
+  surveillé (section 5quater : vérification d'intégrité
+  `verifier_integrite_base.py`, sauvegardes).
 - Un emprunt ne gère qu'un aller-retour simple entre le lieu habituel d'une
   source et un autre lieu (pas de chaîne à plusieurs étapes du type
   lieu A → lieu B → lieu C).

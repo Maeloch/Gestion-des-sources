@@ -79,6 +79,27 @@ puis :
 schtasks /Create /TN "GestionSources-SauvegardeQuotidienne" /SC DAILY /ST 02:00 /TR "M:\SCA-SUIVI PHYSIQUE\Inventaires\Gestion des sources\current\sauvegarde_quotidienne.bat"
 ```
 
+## Vérification d'intégrité (V0.1.49)
+
+`app/scripts/verifier_integrite_base.py` vérifie que la base est saine
+(`PRAGMA integrity_check`, lecture seule -- sûr même pendant que le
+serveur tourne) et signale un fichier journal abandonné à côté de la
+base :
+
+```bat
+python app/scripts\verifier_integrite_base.py            # vérification complète (recommandée au moins 1 fois/jour)
+python app/scripts\verifier_integrite_base.py --rapide   # quick_check (plus vite, couverture moindre)
+python app/scripts\verifier_integrite_base.py --fichier data\backups\<backup>.sqlite   # vérifier un backup avant restauration
+```
+
+Codes de sortie : 0 = saine, 1 = corrompue, 2 = fichier manquant --
+donc planifiable comme la sauvegarde quotidienne (même mécanisme que
+plus haut, par ex. juste après la sauvegarde de 02:00). En cas de
+résultat 1 : ne pas laisser tourner, passer à la procédure de
+restauration ci-dessous. La base étant sur part réseau (SMB), cette
+vérification est particulièrement recommandée -- voir README, section
+5quater.
+
 ## Procédure de restauration
 
 En cas de pépin (données perdues, mise à jour ratée, base corrompue) :
