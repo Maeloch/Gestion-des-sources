@@ -1,6 +1,6 @@
 # Gestion des Sources Radioactives
 
-**Version 0.1.49** - affichée en bas de la barre latérale de l'application. En cas
+**Version 0.1.50** - affichée en bas de la barre latérale de l'application. En cas
 de doute sur la version que tu es en train de tester (par exemple si tu as
 plusieurs dossiers de versions différentes sur ta machine), regarde le pied
 de page : le numéro doit correspondre à celui annoncé dans le message de
@@ -22,6 +22,12 @@ lieux de stockage, et journal d'audit des actions effectuées.
 > décision prise le 07/07/2026 de rester sur cette architecture web
 > (FastAPI + navigateur), jugée suffisamment simple et robuste pour l'usage
 > prévu (7 utilisateurs).
+
+**Documentation de référence** (V0.1.50, 04/12/2026) : `SCHEMA_BASE_DE_DONNEES.md`
+(diagramme relationnel + schéma de la base de données, table par table) et
+`STRATEGIE_SAUVEGARDE_DEPLOIEMENT.md` (synthèse formelle des sauvegardes,
+du déploiement et des scénarios de reprise, à lire avec
+`SAUVEGARDE_RESTORE.md`).
 
 ## 1. Installation (à faire une seule fois)
 
